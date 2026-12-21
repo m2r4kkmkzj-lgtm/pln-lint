@@ -9,9 +9,9 @@ function coord(s,max,letters) {
 }
 function position(s){
  const p=s.split(',');
- if(p.length!==3 || !/^[+-]?\d+(?:\.\d+)?$/.test(p[2].trim())) return null;
- const lat=coord(p[0],90,'NS'),lon=coord(p[1],180,'EW'),alt=Number(p[2]);
- return lat===null||lon===null||!Number.isFinite(alt)?null:{lat,lon,alt};
+ if(p.length!==2 && p.length!==3) return null;
+ const lat=coord(p[0],90,'NS'),lon=coord(p[1],180,'EW'),alt=p.length===2?null:(/^[+-]?\d+(?:\.\d+)?$/.test(p[2].trim())?Number(p[2]):NaN);
+ return lat===null||lon===null||(alt!==null&&!Number.isFinite(alt))?null:{lat,lon,alt};
 }
 function unwrap(lons){
  return lons.reduce((a,x)=>{if(a.length){const p=a[a.length-1];x=p+((x-p+180)%360+360)%360-180;}a.push(x);return a;},[]);
@@ -23,3 +23,4 @@ function nm(a,b){
 }
 const c={position,unwrap,nm};if(typeof module==='object')module.exports=c;else root.PlnCore=c;
 })(globalThis);
+

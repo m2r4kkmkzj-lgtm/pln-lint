@@ -26,11 +26,16 @@ function read(text,name){
  if(!nodes.length)add('No ATCWaypoint entries found.');
  for(const n of nodes){
   const index=out.points.length;
-  const id=n.getAttribute('id')?.trim()||'';
-  const p=PlnCore.position(get(n,'WorldPosition'));
-  if(!id)add('Waypoint '+(index+1)+' is missing an ID.',index);
-  if(!p)add('Waypoint '+(index+1)+' has a missing or invalid WorldPosition.',index);
-  out.points.push({id:id||'(no ID)',p});
+  const icao=Array.from(n.children).find(x=>x.localName==='ICAO');
+  const ident=icao?get(icao,'ICAOIdent'):'';
+  const id=n.getAttribute('id')?.trim()||ident||'';
+  const kind=get(n,'ATCWaypointType');
+  const raw=get(n,'WorldPosition');
+  const p=raw?PlnCore.position(raw):null;
+  const needsNavdata=!raw&&Boolean(ident)&&['Airport','VOR','NDB','Intersection'].includes(kind);
+  if(!id)add('Waypoint '+(index+1)+' has no name or ICAO identifier.',index);
+  if(!p&&!needsNavdata)add('Waypoint '+(index+1)+' has a missing or invalid WorldPosition.',index);
+  out.points.push({id:id||'(no ID)',p,needsNavdata});
  }
  return out;
 }
@@ -53,13 +58,13 @@ function draw(){
   if(positions.length<=16 || v.i===state.selected)shape('text',{x:v.x+9,y:v.y-8,class:'num'},String(v.i+1));
  }
 }
-function select(i){state.selected=i;draw();const w=state.points[i];by('detail').textContent=w.id+(w.p?' · '+w.p.lat.toFixed(5)+', '+w.p.lon.toFixed(5)+' · '+w.p.alt+' ft':' · No valid coordinates.');
+function select(i){state.selected=i;draw();const w=state.points[i];by('detail').textContent=w.id+(w.p?' · '+w.p.lat.toFixed(5)+', '+w.p.lon.toFixed(5)+' · '+((w.p.alt===null)?'Altitude not supplied':w.p.alt+' ft'):(w.needsNavdata?' · Position requires simulator navdata.':' · No valid coordinates.'));
  for(const b of by('points').querySelectorAll('button'))b.setAttribute('aria-pressed',String(+b.dataset.i===i));}
 function render(){
  by('fileinfo').textContent=state.name||'Nothing uploaded.';
  const sum=state.points.reduce((a,w,i)=>a+(w.p&&state.points[i-1]?.p?PlnCore.nm(w.p,state.points[i-1].p):0),0);
  by('metrics').replaceChildren(...[state.points.length+' waypoints',sum.toFixed(1)+' NM plotted legs', state.issues.length+' findings'].map(t=>{const span=el('span',t);span.className='chip';return span;}));
- by('points').replaceChildren(...state.points.map((w,i)=>{const li=el('li'),b=el('button',w.id+(w.p?'':' · missing position'));b.className='wp'+(w.p?'':' bad');b.dataset.i=i;b.setAttribute('aria-pressed','false');b.onclick=()=>select(i);li.append(b);return li;}));
+ by('points').replaceChildren(...state.points.map((w,i)=>{const li=el('li'),b=el('button',w.id+(w.p?'':(w.needsNavdata?' · navdata position':' · missing position')));b.className='wp'+(w.p||w.needsNavdata?'':' bad');b.dataset.i=i;b.setAttribute('aria-pressed','false');b.onclick=()=>select(i);li.append(b);return li;}));
  by('findings').replaceChildren(...(state.issues.length?state.issues.map(f=>{const l=el('li');if(f.index!==undefined){const b=el('button',f.message);b.onclick=()=>select(f.index);l.append(b);}else l.textContent=f.message;l.className='bad';return l;}):[el('li',state.name?'No supported checks found issues.':'Load a file or sample.')]));
  by('detail').textContent='Select a waypoint to view its coordinates.';
  draw();
@@ -76,3 +81,4 @@ by('file').onchange=e=>ingest(e.target.files[0]);
 for(const event of ['dragenter','dragover'])by('drop').addEventListener(event,e=>{e.preventDefault();by('drop').classList.add('active');});
 for(const event of ['dragleave','drop'])by('drop').addEventListener(event,e=>{e.preventDefault();by('drop').classList.remove('active');if(event==='drop')ingest(e.dataTransfer.files[0]);});
 sample(false);
+

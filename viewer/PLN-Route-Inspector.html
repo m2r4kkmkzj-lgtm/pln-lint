@@ -1,0 +1,113 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLN Lint • Route inspector</title><style>:root{color-scheme:dark;--card:#111e2a;--line:#263a49;--muted:#a9c2ce;--accent:#65efd2;font:16px/1.5 system-ui}*{box-sizing:border-box}body{margin:0;background:radial-gradient(at 15% 0%,#153446,#08121c 70%);color:#edf7fb}main{max-width:1220px;margin:auto;padding:clamp(16px,5vw,56px)}header{margin-bottom:26px}.over,span{color:var(--muted)}.over,.section-title span{font-size:.77rem;letter-spacing:.13em;font-weight:700}h1{font-size:clamp(2rem,7vw,4.4rem);line-height:1;margin:.2em 0;letter-spacing:-.055em}header p{max-width:44ch;font-size:1.13rem}section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;min-width:0}#drop{display:flex;align-items:center;gap:12px;flex-wrap:wrap}#drop.active{outline:2px solid var(--accent)}button,input::file-selector-button{border:1px solid #426576;background:#172d39;color:#effbfc;border-radius:9px;padding:8px 12px;font:inherit;cursor:pointer}input::file-selector-button{margin-inline-end:8px}button:hover,button:focus-visible{outline:2px solid var(--accent)}#metrics{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}.chip{padding:8px 12px;border:1px solid var(--line);border-radius:999px;color:var(--accent);background:#10232d}.grid{display:grid;grid-template-columns: minmax(0,2fr) minmax(235px,1fr);gap:14px}.section-title{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}h2{font-size:1.14rem;margin:4px 0 10px}svg{display:block;width:100%;background:#0b1520;border-radius:10px;border:1px solid var(--line)}.map-grid{stroke:#263a49;stroke-width:1}.route{stroke:var(--accent);stroke-width:3}.dot{fill:var(--accent);stroke:#141f2d;stroke-width:3}.dot.selected{fill:#fff;stroke:var(--accent)}.num,.placeholder{fill:#e2f5ff;font:600 16px system-ui;paint-order:stroke;stroke:#0b1520;stroke-width:3}.north{fill:#9eb8ca;font:700 15px system-ui}.wp{width:100%;text-align:left;margin-bottom:6px;overflow-wrap:anywhere}.wp[aria-pressed=true]{border-color:var(--accent)}.bad{color:#ffb399}.ok{color:var(--accent)}ol,ul{padding-left:22px;max-height:17rem;overflow:auto}#detail,footer{color:var(--muted);font-size:.88rem}footer{margin-top:16px}@media(max-width:760px){.grid{grid-template-columns:1fr}#file{max-width:100%}}
+</style><main><header><span class="over">MSFS 2024 · OFFLINE TOOL</span><h1>PLN Route Inspector</h1><p>See your flight plan, spot broken waypoints, and keep the file on your device.</p></header><section aria-label="Load an MSFS plan" id="drop"><label class="picker">Choose a .PLN file <input id="file" type="file" accept=".pln,.xml"></label><button id="sample">Load sample</button><button id="fault">Load sample with an error</button><span id="fileinfo">Nothing uploaded.</span></section><div id="metrics" aria-live="polite"></div><div class="grid"><section><div class="section-title"><h2>Route preview</h2><span>SCHEMATIC • NOT FOR NAVIGATION</span></div><svg id="map" viewBox="0 0 760 420" role="img" aria-label="Route preview"></svg><p id="detail" aria-live="polite">Select a waypoint to view its coordinates.</p></section><section><h2>Waypoints</h2><ol id="points"></ol><h2>Findings</h2><ul id="findings"></ul></section></div><footer>Files are parsed locally. Missing positions break the preview line; no unknown segment is drawn. This is not a full simulator compatibility test.</footer></main><script>'use strict';
+(function(root){
+function coord(s,max,letters) {
+ const m=s.trim().match(/^([NSEW])\s*(\d{1,3})°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]$/i);
+ if(!m || !letters.includes(m[1].toUpperCase())) return null;
+ const deg=+m[2],min=+m[3],sec=+m[4];
+ if(min>=60 || sec>=60 || deg>max || (deg===max&&(min||sec))) return null;
+ return (deg+min/60+sec/3600)*(/[SW]/i.test(m[1])?-1:1);
+}
+function position(s){
+ const p=s.split(',');
+ if(p.length!==2 && p.length!==3) return null;
+ const lat=coord(p[0],90,'NS'),lon=coord(p[1],180,'EW'),alt=p.length===2?null:(/^[+-]?\d+(?:\.\d+)?$/.test(p[2].trim())?Number(p[2]):NaN);
+ return lat===null||lon===null||(alt!==null&&!Number.isFinite(alt))?null:{lat,lon,alt};
+}
+function unwrap(lons){
+ return lons.reduce((a,x)=>{if(a.length){const p=a[a.length-1];x=p+((x-p+180)%360+360)%360-180;}a.push(x);return a;},[]);
+}
+function nm(a,b){
+ const r=p=>p*Math.PI/180;
+ const x=Math.sin(r(b.lat-a.lat)/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;
+ return 2*3440.065*Math.asin(Math.sqrt(Math.max(0,Math.min(1,x))));
+}
+const c={position,unwrap,nm};if(typeof module==='object')module.exports=c;else root.PlnCore=c;
+})(globalThis);
+
+
+'use strict';
+const by=id=>document.getElementById(id);
+const svg=by('map'), ns='http://www.w3.org/2000/svg';
+function el(tag,text){const n=document.createElement(tag); if(text!==undefined)n.textContent=text; return n;}
+function shape(tag,attrs,text){
+ const n=document.createElementNS(ns,tag); for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+ if(text!==undefined)n.textContent=text;svg.append(n);return n;
+}
+let state={points:[],issues:[],name:'',selected:-1};
+function read(text,name){
+ const out={name,points:[],issues:[],selected:-1};const add=(message,index)=>out.issues.push({message,index});
+ if(/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(text)){add('Document type and entity declarations are not supported.');return out;}
+ const doc=new DOMParser().parseFromString(text,'application/xml');
+ if(doc.querySelector('parsererror')){add('The XML is malformed.');return out;}
+ const plan=Array.from(doc.documentElement.children).find(n=>n.localName==='FlightPlan.FlightPlan');
+ if(doc.documentElement.localName!=='SimBase.Document'||!plan){add('FlightPlan.FlightPlan was not found.');return out;}
+ const get=(n,k)=>Array.from(n.children).find(x=>x.localName===k)?.textContent.trim()||'';
+ for(const key of ['Title','Descr','FPType','CruisingAlt','AppVersion']) if(!get(plan,key))add('Missing field: '+key);
+ const version=Number(get(Array.from(plan.children).find(n=>n.localName==='AppVersion')||plan,'AppVersionMajor'));
+ if(!Number.isInteger(version)||version<12)add('AppVersionMajor must be 12 or later.');
+ const type=get(plan,'FPType'), alt=get(plan,'CruisingAlt');
+ if(type&&!['IFR','VFR'].includes(type))add('FPType must be IFR or VFR.');
+ if(alt&&(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(alt)||!Number.isFinite(Number(alt))))add('CruisingAlt is not a finite altitude.');
+ const nodes=Array.from(plan.children).filter(n=>n.localName==='ATCWaypoint');
+ if(nodes.length>800){add('This preview supports at most 800 waypoints.');return out;}
+ if(!nodes.length)add('No ATCWaypoint entries found.');
+ for(const n of nodes){
+  const index=out.points.length;
+  const icao=Array.from(n.children).find(x=>x.localName==='ICAO');
+  const ident=icao?get(icao,'ICAOIdent'):'';
+  const id=n.getAttribute('id')?.trim()||ident||'';
+  const kind=get(n,'ATCWaypointType');
+  const raw=get(n,'WorldPosition');
+  const p=raw?PlnCore.position(raw):null;
+  const needsNavdata=!raw&&Boolean(ident)&&['Airport','VOR','NDB','Intersection'].includes(kind);
+  if(!id)add('Waypoint '+(index+1)+' has no name or ICAO identifier.',index);
+  if(!p&&!needsNavdata)add('Waypoint '+(index+1)+' has a missing or invalid WorldPosition.',index);
+  out.points.push({id:id||'(no ID)',p,needsNavdata});
+ }
+ return out;
+}
+function draw(){
+ svg.replaceChildren();
+ for(let x=20;x<760;x+=40)shape('line',{x1:x,x2:x,y1:0,y2:420,class:'map-grid'});
+ for(let y=10;y<420;y+=40)shape('line',{x1:0,x2:760,y1:y,y2:y,class:'map-grid'});
+ shape('text',{x:724,y:30,class:'north'},'↑ N');
+ const known=state.points.map((w,i)=>w.p?{...w.p,i}:null).filter(Boolean);
+ if(!known.length){shape('text',{x:380,y:213,'text-anchor':'middle',class:'placeholder'},'No waypoint positions to show');return;}
+ const lons=PlnCore.unwrap(known.map(p=>p.lon)), ys=known.map(p=>p.lat);
+ const minX=Math.min(...lons),maxX=Math.max(...lons),minY=Math.min(...ys),maxY=Math.max(...ys);
+ const cos=Math.max(.08,Math.cos((minY+maxY)*Math.PI/360));
+ const scale=Math.min(636/Math.max(.02,(maxX-minX)*cos),304/Math.max(.02,maxY-minY));
+ const positions=known.map((p,j)=>({i:p.i,x:380+(lons[j]-(minX+maxX)/2)*cos*scale,y:210- (p.lat-(minY+maxY)/2)*scale}));
+ positions.forEach((v,j)=>{const a=positions[j-1];if(a?.i+1===v.i)shape('line',{x1:a.x,y1:a.y,x2:v.x,y2:v.y,class:'route'});});
+ for(const v of positions){
+  const circle=shape('circle',{cx:v.x,cy:v.y,r:v.i===state.selected?9:6,class:'dot'+(v.i===state.selected?' selected':'')});
+  circle.addEventListener('click',()=>select(v.i));
+  if(positions.length<=16 || v.i===state.selected)shape('text',{x:v.x+9,y:v.y-8,class:'num'},String(v.i+1));
+ }
+}
+function select(i){state.selected=i;draw();const w=state.points[i];by('detail').textContent=w.id+(w.p?' · '+w.p.lat.toFixed(5)+', '+w.p.lon.toFixed(5)+' · '+((w.p.alt===null)?'Altitude not supplied':w.p.alt+' ft'):(w.needsNavdata?' · Position requires simulator navdata.':' · No valid coordinates.'));
+ for(const b of by('points').querySelectorAll('button'))b.setAttribute('aria-pressed',String(+b.dataset.i===i));}
+function render(){
+ by('fileinfo').textContent=state.name||'Nothing uploaded.';
+ const sum=state.points.reduce((a,w,i)=>a+(w.p&&state.points[i-1]?.p?PlnCore.nm(w.p,state.points[i-1].p):0),0);
+ by('metrics').replaceChildren(...[state.points.length+' waypoints',sum.toFixed(1)+' NM plotted legs', state.issues.length+' findings'].map(t=>{const span=el('span',t);span.className='chip';return span;}));
+ by('points').replaceChildren(...state.points.map((w,i)=>{const li=el('li'),b=el('button',w.id+(w.p?'':(w.needsNavdata?' · navdata position':' · missing position')));b.className='wp'+(w.p||w.needsNavdata?'':' bad');b.dataset.i=i;b.setAttribute('aria-pressed','false');b.onclick=()=>select(i);li.append(b);return li;}));
+ by('findings').replaceChildren(...(state.issues.length?state.issues.map(f=>{const l=el('li');if(f.index!==undefined){const b=el('button',f.message);b.onclick=()=>select(f.index);l.append(b);}else l.textContent=f.message;l.className='bad';return l;}):[el('li',state.name?'No supported checks found issues.':'Load a file or sample.')]));
+ by('detail').textContent='Select a waypoint to view its coordinates.';
+ draw();
+}
+const example=fault=>'<SimBase.Document><FlightPlan.FlightPlan><Title>Chicago demo</Title><Descr>Illustrative route only</Descr><AppVersion><AppVersionMajor>12</AppVersionMajor></AppVersion><FPType>VFR</FPType><CruisingAlt>4500</CruisingAlt><ATCWaypoint id="KORD"><WorldPosition>N41° 58\' 28.80",W87° 54\' 16.20",+672</WorldPosition></ATCWaypoint><ATCWaypoint id="DEMO"><WorldPosition>'+ (fault?'bad':'N41° 44\' 15",W87° 56\' 20",+4500')+'</WorldPosition></ATCWaypoint><ATCWaypoint id="KMDW"><WorldPosition>N41° 47\' 9.60",W87° 45\' 8.40",+620</WorldPosition></ATCWaypoint></FlightPlan.FlightPlan></SimBase.Document>';
+let sequence=0;
+function sample(fault){sequence++;state=read(example(fault),fault?'Sample · invalid waypoint':'Sample · Chicago area');render();}
+by('sample').onclick=()=>sample(false); by('fault').onclick=()=>sample(true);
+async function ingest(f){if(!f)return;const seq=++sequence;try{
+ const preview= f.size<=4*1024*1024?read(await f.text(),f.name):{name:f.name,points:[],issues:[{message:'File is larger than 4 MiB.'}],selected:-1};
+ if(seq!==sequence)return;state=preview;
+ }catch(e){if(seq!==sequence)return;state={name:f.name,points:[],issues:[{message:'The file could not be read.'}],selected:-1};}render();}
+by('file').onchange=e=>ingest(e.target.files[0]);
+for(const event of ['dragenter','dragover'])by('drop').addEventListener(event,e=>{e.preventDefault();by('drop').classList.add('active');});
+for(const event of ['dragleave','drop'])by('drop').addEventListener(event,e=>{e.preventDefault();by('drop').classList.remove('active');if(event==='drop')ingest(e.dataTransfer.files[0]);});
+sample(false);
+
+</script></html>

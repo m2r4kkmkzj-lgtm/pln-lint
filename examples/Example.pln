@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SimBase.Document Type="AceXML" version="1,0">
+  <FlightPlan.FlightPlan>
+    <Title>KORD to KMDW</Title><Descr>Example simulator plan</Descr>
+    <FPType>VFR</FPType><CruisingAlt>3500</CruisingAlt>
+    <AppVersion><AppVersionMajor>12</AppVersionMajor></AppVersion>
+    <DepartureID>KORD</DepartureID><DestinationID>KMDW</DestinationID>
+    <ATCWaypoint id="KORD"><ATCWaypointType>Airport</ATCWaypointType><WorldPosition>N41° 58' 28.80",W87° 54' 16.20",+000672.00</WorldPosition></ATCWaypoint>
+    <ATCWaypoint id="KMDW"><ATCWaypointType>Airport</ATCWaypointType><WorldPosition>N41° 47' 9.60",W87° 45' 8.40",+000620.00</WorldPosition></ATCWaypoint>
+  </FlightPlan.FlightPlan>
+</SimBase.Document>
